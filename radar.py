@@ -2959,22 +2959,22 @@ def _slash_date(day) -> str:
     return str(day).replace("-", "/") if day else "—"
 
 
-def _close_a1_lines(rows: list, hint: str = "pool_report.csv") -> list:
+def _close_a1_lines(rows: list, hint: str = "pool_report.csv", max_items: int = LIST_MAX) -> list:
     out = [f"🟢 <b>A1 追蹤：{len(rows)} 檔</b>"]
-    for r in sorted(rows, key=lambda r: r["gap_ma10"])[:LIST_MAX]:
+    for r in sorted(rows, key=lambda r: r["gap_ma10"])[:max_items if max_items is not None else None]:
         out.append(f" • {r['code']} {r['name']}｜{_slash_date(r['entry_date'])}納入｜已追蹤 {r.get('age', 0)} 日")
-    if len(rows) > LIST_MAX:
-        out.append(f" …另有 {len(rows) - LIST_MAX} 檔（完整名單見 {hint}）")
+    if max_items is not None and len(rows) > max_items:
+        out.append(f" …另有 {len(rows) - max_items} 檔（完整名單見 {hint}）")
     out.append("移出：【收盤跌破 MA10／突破日低點】或【A2 連續拉回逾 6 日未站回 MA5】；A1 無固定期限")
     return out
 
 
-def _close_a2_lines(rows: list, hint: str = "pool_report.csv") -> list:
+def _close_a2_lines(rows: list, hint: str = "pool_report.csv", max_items: int = LIST_MAX) -> list:
     out = [f"🟡 <b>A2 池：{len(rows)} 檔</b>"]
-    for r in sorted(rows, key=lambda r: r["gap_ma10"])[:LIST_MAX]:
+    for r in sorted(rows, key=lambda r: r["gap_ma10"])[:max_items if max_items is not None else None]:
         out.append(f" • {r['code']} {r['name']}｜📉 拉回第 {r.get('pullback_days', 0)} 天｜A1 {_md(r['entry_date'])}")
-    if len(rows) > LIST_MAX:
-        out.append(f" …另有 {len(rows) - LIST_MAX} 檔（完整名單見 {hint}）")
+    if max_items is not None and len(rows) > max_items:
+        out.append(f" …另有 {len(rows) - max_items} 檔（完整名單見 {hint}）")
     out.append(f"移出：【{A2_MAX_DAYS}日未站回MA5】或是【收盤跌破 MA10/突破日低點】")
     return out
 
@@ -3036,7 +3036,7 @@ def _night_b_lines(bc: dict, bases: dict, init: dict, pools: dict) -> list:
         return days_since(pools, e["burst_date"], inclusive=False) + 1
     out = [f"🔵 <b>B 池：{len(bc)} 檔</b>"]
     items = sorted(bc.items(), key=lambda kv: (0 if kv[1].get("status") == "Watching" else 1, -off_of(kv[1]), kv[0]))
-    for code, e in items[:POOL_DETAIL_MAX]:
+    for code, e in items:
         b = _night_base_of(code, bases, init)
         low, yc = e["burst_low"], b.get("yest_close")
         if e.get("status") == "Watching":
@@ -3051,8 +3051,6 @@ def _night_b_lines(bc: dict, bases: dict, init: dict, pools: dict) -> list:
         if e.get("trigger"):
             parts.append(str(e["trigger"]))
         out.append("｜".join(parts))
-    if len(items) > POOL_DETAIL_MAX:
-        out.append(f" …另有 {len(items) - POOL_DETAIL_MAX} 檔（完整名單見 initial_pools.json 的 B_candidates）")
     out.append(exit_rule_b())
     return out
 
@@ -3100,8 +3098,8 @@ def build_night_message(init: dict, bases: dict, pools: dict, asof_str: str, ind
     sections = [head]
     if warns:
         sections.append(["⚠️ <b>注意</b>"] + [f" • {w}" for w in warns])
-    sections.append(_close_a1_lines(_night_a_rows(init.get("A1_tracking_pool") or {}, bases, init, pools), hint="initial_pools.json"))
-    sections.append(_close_a2_lines(_night_a_rows(init.get("A2_tracking_pool") or {}, bases, init, pools), hint="initial_pools.json"))
+    sections.append(_close_a1_lines(_night_a_rows(init.get("A1_tracking_pool") or {}, bases, init, pools), hint="initial_pools.json", max_items=None))
+    sections.append(_close_a2_lines(_night_a_rows(init.get("A2_tracking_pool") or {}, bases, init, pools), hint="initial_pools.json", max_items=None))
     sections.append(_night_b_lines(bc, bases, init, pools))
     return "\n\n".join("\n".join(sec) for sec in sections)
 
