@@ -1,0 +1,107 @@
+name: 飆股雷達 v71（補歷史／重選池）
+# 手動 workflow_dispatch。應先將 signal_history.json 清成 v71 空池並提交。
+on:
+  workflow_dispatch:
+    inputs:
+      rescan_only:
+        description: "只重建次日選股池（不改 A 歷史追蹤）"
+        required: false
+        default: false
+        type: boolean
+      force:
+        description: "已存在 A 追蹤時只新增，不覆蓋"
+        required: false
+        default: false
+        type: boolean
+      no_scan:
+        description: "只補 A 歷史，不重建次日池（不適合正式部署）"
+        required: false
+        default: false
+        type: boolean
+permissions:
+  contents: write
+concurrency:
+  group: feigu-radar-daily
+  cancel-in-progress: false
+env:
+  PYTHONUNBUFFERED: "1"
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安裝官方套件與富邦 SDK
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests aiohttp
+          pip install vendor/fubon_neo-*.whl
+      - name: 還原族群快取
+        uses: actions/cache/restore@v4
+        with:
+          path: ic_sector_cache.json
+          key: ic-sector-${{ github.run_id }}
+          restore-keys: |
+            ic-sector-
+      - name: 還原富邦憑證
+        run: echo "${{ secrets.FUBON_CERT_B64 }}" | base64 -d > fubon.p12
+      - name: 執行歷史補資料
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          FUBON_ID: ${{ secrets.FUBON_ID }}
+          FUBON_API_KEY: ${{ secrets.FUBON_API_KEY }}
+          FUBON_CERT_PASS: ${{ secrets.FUBON_CERT_PASS }}
+          BACKFILL_RESCAN_ONLY: ${{ inputs.rescan_only }}
+          BACKFILL_FORCE: ${{ inputs.force }}
+          BACKFILL_NO_SCAN: ${{ inputs.no_scan }}
+        run: python -u backfill_history.py
+      - name: 刪除憑證
+        if: always()
+        run: rm -f fubon.p12
+      - name: 儲存族群快取
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ic_sector_cache.json
+          key: ic-sector-${{ github.run_id }}
+      - name: 提交補資料結果
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          for f in signal_history.json initial_pools.json backfill_report.csv; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
+          git diff --cached --quiet && exit 0
+          git commit -m "v71 補歷史與選池 $(date +%F)"
+          for i in 1 2 3; do
+            git pull --rebase --autostash && git push && exit 0
+            sleep 5
+          done
+          exit 1
+      - name: 上傳補歷史報告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: v71-backfill
+          path: |
+            backfill_report.csv
+            signal_history.json
+            initial_pools.json
+          if-no-files-found: ignore
+      - name: 失敗通知
+        if: failure() || cancelled()
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -n "$TELEGRAM_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            curl -sS -m 20 -X POST "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+              --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+              --data-urlencode "text=❌ 飆股雷達 v71 補歷史失敗：${RUN_URL}" >/dev/null || true
+          fi
