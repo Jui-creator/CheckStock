@@ -2072,7 +2072,7 @@ def sync_pools_from_initial(pools, init):
 LIST_MAX = 15
 EXIT_LIST_MAX = 15
 def inst_dots(vals) -> str:
-  """法人買賣超 → 紅綠燈：🔴 買超（>0）、🟢 賣超（<0）、⚪ 持平（0）、➖ 該日沒有資料。由左而右 = 前一日、前 2 日、前 3 日…（輸入是最舊→最新，這裡反轉）。"""
+  """法人買賣超 → 紅綠燈：🔴 買超（>0）、🟢 賣超（<0）、⚪ 無買賣（0）、➖ 該日沒有資料。由左而右 = 前一日、前 2 日、前 3 日…（輸入是最舊→最新，這裡反轉）。"""
   def dot(v):
       if v is None:
           return "➖"
@@ -2082,9 +2082,9 @@ def inst_dot_lines(sig: dict) -> list:
   """A1 訊息的法人區塊：有外資 / 投信分開的資料就各列一行；舊的夜間資料只有合計時，退回顯示合計一行；都沒有就不顯示。"""
   f, t = sig.get("inst5_f"), sig.get("inst5_t")
   if f and t:
-      return ["▫️ <b>法人近 5 日買賣超</b>", f"      外資：{inst_dots(f)}", f"      投信：{inst_dots(t)}"]
+      return ["▫️ <b>法人近 5 日買賣超</b>（🔴買超 🟢賣超 ⚪無買賣）", f"      外資：{inst_dots(f)}", f"      投信：{inst_dots(t)}"]
   if sig.get("inst5"):
-      return ["▫️ <b>法人近 5 日買賣超</b>（外資＋投信合計）", f"      {inst_dots(sig['inst5'])}"]
+      return ["▫️ <b>法人近 5 日買賣超</b>（外資＋投信合計）（🔴買超 🟢賣超 ⚪無買賣）", f"      {inst_dots(sig['inst5'])}"]
   return []
 def inst_line(inst5) -> list:
   """近 5 日外資＋投信合計淨買賣超（張，由舊到新；None = 該日資料沒取得）。只當參考。"""
@@ -2129,7 +2129,7 @@ def build_a_message(sig, n_today, now):
   lines += ["🏷️ <b>【其他資訊】</b>", f"▫️ 族群：{_short(sig.get('industry'))}",
             f"▫️ 確認：{sig.get('first_time', '-')} ➔ {now:%H:%M:%S}",
             "▫️ 收盤未站穩三均線發通知，不進追蹤；站穩才進 A 追蹤",
-            f"⏱️ {now:%H:%M:%S} ｜ 今日第 {n_today} 則", "🔴多頭／買超　🟢空頭／賣超"]
+            f"⏱️ {now:%H:%M:%S} ｜ 今日第 {n_today} 則", "🔴多頭／買超　🟢空頭／賣超　⚪無買賣"]
   return "\n".join(lines)
 
 def build_b_message(sig, n_today, now):
@@ -2148,14 +2148,14 @@ def build_b_message(sig, n_today, now):
   lines.append(f"▫️ {'跌破昨收賣出' if p['half'] is None else '全出'}：{p['full']:.2f}")
   lines += ["🏷️ <b>【其他資訊】</b>", f"▫️ 族群：{_short(sig.get('industry'))}",
             f"▫️ 確認：{sig.get('first_time', '-')} ➔ {now:%H:%M:%S}", "▫️ 13:00 彙整提醒一次後移出，不做收盤確認，不進 signal_history.json",
-            f"⏱️ {now:%H:%M:%S} ｜ 今日第 {n_today} 則", "🔴多頭／買超　🟢空頭／賣超"]
+            f"⏱️ {now:%H:%M:%S} ｜ 今日第 {n_today} 則", "🔴多頭／買超　🟢空頭／賣超　⚪無買賣"]
   return "\n".join(lines)
 def build_regime_message(ev, w, now):
   label = w.name
   state = "空頭" if ev == "TO_BEAR" else "多頭"
   icon = "🟢" if state == "空頭" else "🔴"
   return (f"{icon}{label}指數{state}：{label} {w.last_reading:,.2f}｜即時月線 {w.last_ma20:,.2f}\n"
-          f"{now:%H:%M:%S} 趨勢切換；該市場月線上只發 A、月線下只發 B。🔴多頭／買超　🟢空頭／賣超")
+          f"{now:%H:%M:%S} 趨勢切換；該市場月線上只發 A、月線下只發 B。🔴多頭／買超　🟢空頭／賣超　⚪無買賣")
 # ---------- 盤後總結（v69.8：A1 追蹤 / 停用之舊版 A2 池 / B 池合併成一則）----------
 def _slash_date(day) -> str:
   """'2026-10-16' → '2026/10/16'。"""
@@ -2225,7 +2225,7 @@ def build_startup_message(init, init_note, regime, pools, pool_note, check_note,
   lines += _startup_trend_lines(regime)
   lines += ["規則：月線上只發 A（2 日內突破三均線、量比 1.5x、25 億）；月線下只發 B（KD 金叉有效 5 日、現價≥昨收、量比 1.5x、5 億）",
             "A 收盤確認才進追蹤，跌破 MA10 移出；B 13:00 提醒後移除", f"A 追蹤 {len(pools['a'])} 檔",
-            "🔴多頭／買超　🟢空頭／賣超"]
+            "🔴多頭／買超　🟢空頭／賣超　⚪無買賣"]
   lines += list(notes or [])
   return "\n".join(lines)
 # ---------- CSV ----------
@@ -2358,7 +2358,7 @@ def build_1300_reminder(snap, bases, pools, state):
   monitored = dict(pools.get("a", {}))
   monitored.update(state.get("today_recs", {}))
   lines = ["⏰ <b>【13:00 收盤前 30 分鐘｜賣出提醒彙整】</b>",
-           "🔴多頭／買超　🟢空頭／賣超"]
+           "🔴多頭／買超　🟢空頭／賣超　⚪無買賣"]
   found = False
   for code, e in sorted(monitored.items()):
       base, row = bases.get(code), snap.get("rows", {}).get(code)
