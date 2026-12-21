@@ -1,13 +1,14 @@
-name: 補歷史 / 重跑選池（A1 追蹤 / A2 池 / B 池 → initial_pools.json）
+name: 補歷史 / 重跑選池（追蹤名單 / 候選池 → initial_pools.json）
 on:
   # 手動到 Actions 頁面點「Run workflow」。不使用 schedule，也不需要 Apps Script 觸發。
   # 兩種用法（三個勾選框最多勾一個）：
-  #   A. 上線時一次性補歷史：什麼都不勾（signal_history.json 已有內容時會中止，要勾 force 才會「只新增不存在的代號」）。
+  #   情境一. 上線時一次性補歷史：什麼都不勾（signal_history.json 已有內容時會中止，要勾 force 才會「只新增不存在的代號」）。
   #      用日 K 往回重播 → 補好 signal_history.json → 接著選池產生 initial_pools.json。耗時約 55～70 分鐘。
-  #   B. 規則改了、想讓明天就生效：只勾 rescan_only。
+  #      v72：重播時，該市場指數當天收盤在月線下的訊號會略過（與 radar 的「月線下不掃描」一致），明細見 backfill_report.csv。
+  #   情境二. 規則改了、想讓明天就生效：只勾 rescan_only。
   #      不重播、不補標的、不改追蹤清單；只用現在的 signal_history.json 重新選池，覆寫 initial_pools.json。
   #      前提：radar 當天 13:35 已經結算過（signal_history.json 的結算日 = 最新交易日），否則會中止。耗時約 50～60 分鐘，會再發一則【盤後運算】。
-  # 跑完會把 signal_history.json、initial_pools.json、backfill_report.csv（只有用法 A 才有）commit 回 repo。
+  # 跑完會把 signal_history.json、initial_pools.json、backfill_report.csv（只有情境一才有）commit 回 repo。
   # 不要和 daily.yml 同時跑：兩者都會寫 signal_history.json / initial_pools.json，所以共用同一個 concurrency 群組，會自動排隊。
   workflow_dispatch:
     inputs:
@@ -44,11 +45,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      # 富邦 SDK 改從 PyPI 安裝（套件名 fubon-neo，固定 2.5.0）：pip 會依 runner 的系統（ubuntu）自動挑對的版本，不再使用 vendor/ 裡的 .whl
       - name: 安裝套件與富邦 SDK
         run: |
           python -m pip install --upgrade pip
           pip install requests aiohttp
-          pip install vendor/fubon_neo-*.whl
+          pip install "fubon-neo==2.5.0"
       # 選池會補查族群標籤（有 30 天快取；補查上限 60 秒，補不到的下次 radar 再補）
       - name: 還原產業鏈快取
         uses: actions/cache/restore@v4
