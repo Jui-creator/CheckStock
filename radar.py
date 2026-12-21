@@ -79,7 +79,7 @@ DEBUG_STOCK_CODES = {c.strip() for c in os.environ.get("DEBUG_CODES", "").split(
 MIN_VOL5_LOTS = 1000                # 盤後候選池初篩：5 日均量（張）；盤中另要求預估全日量 ≥ 此值
 
 # ---- 防雜訊 ----
-EVAL_START_MINUTE = 5              # 開盤後第 5 分鐘（09:05）才開始判斷
+EVAL_START_MINUTE = 1              # 開盤後第 1 分鐘（09:01）才開始判斷
 LATE_START_WARMUP_POLLS = 2        # 延遲啟動（09:05 之後才啟動）時，先暖機的輪數
 # ---- 二次確認（Double-Confirmation）----
 CONFIRM_MIN_GAP_SECONDS = 10        # 兩次符合至少相隔幾秒（避免同一份快照被重複計成兩次）
