@@ -5,8 +5,8 @@ on:
   # 檔名維持 baseline.yml，Apps Script 不用改（workflow 的顯示名稱改了沒關係）。
   #
   # v70 起這條 workflow 只做一件事：抓證交所（T86）＋櫃買的官方三大法人買賣超，算出外資、投信近 5 個交易日淨買賣超，
-  # 寫成 institutional.json 並 commit 回 repo；隔天早上 radar 盤前讀取，貼到 A1 通知的法人燈號。
-  # A1 / A2 / B 選池、分時量矩陣、指數基準、產業鏈都已經搬到 radar（收盤後 13:35 起），這裡不再做。
+  # 寫成 institutional.json 並 commit 回 repo；隔天早上 radar 盤前讀取，貼到首發突破通知的法人燈號。
+  # 選池、分時量矩陣、指數基準、產業鏈都已經搬到 radar（收盤後 13:35 起），這裡不再做。
   # 為什麼法人要等傍晚：官方日報傍晚才公布，收盤後 13:35 還拿不到。
   #
   # 耗時：通常 1～2 分鐘；官方 T 日資料還沒出來時，每個市場最多再等 4 × 3 分鐘（INST_RETRIES × INST_RETRY_WAIT），所以上限約 25 分鐘。
@@ -37,16 +37,13 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      # baseline 仍要登入富邦：查最近交易日、官方法人抓不到時用 institutional_trades 補 B 池標的
-      - name: 檢查 SDK 檔案
-        run: |
-          ls -la vendor/
-          ls vendor/fubon_neo-*.whl
+      # baseline 仍要登入富邦：查最近交易日（官方法人抓不到的日子，改用昨晚的 institutional.json 補回，不再用富邦逐檔補）
+      # 富邦 SDK 改從 PyPI 安裝（套件名 fubon-neo，固定 2.5.0）：pip 會依 runner 的系統（ubuntu）自動挑對的版本，不再使用 vendor/ 裡的 .whl
       - name: 安裝套件與富邦 SDK
         run: |
           python -m pip install --upgrade pip
           pip install requests aiohttp
-          pip install vendor/fubon_neo-*.whl
+          pip install "fubon-neo==2.5.0"
       - name: 還原憑證
         run: echo "${{ secrets.FUBON_CERT_B64 }}" | base64 -d > fubon.p12
       - name: 抓取官方法人資料
