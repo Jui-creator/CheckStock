@@ -38,15 +38,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: 檢查 SDK 檔案
-        run: |
-          ls -la vendor/
-          ls vendor/fubon_neo-*.whl
+      # 富邦 SDK 改從 PyPI 安裝（套件名 fubon-neo，固定 2.5.0）：pip 會依 runner 的系統（ubuntu）自動挑對的版本，不再使用 vendor/ 裡的 .whl
       - name: 安裝套件與富邦 SDK
         run: |
           python -m pip install --upgrade pip
           pip install requests aiohttp
-          pip install vendor/fubon_neo-*.whl
+          pip install "fubon-neo==2.5.0"
       # 產業鏈快取：收盤後選池在這條 workflow 補查族群標籤（v70 起 baseline 不再查）
       - name: 還原產業鏈快取
         uses: actions/cache/restore@v4
@@ -78,9 +75,9 @@ jobs:
           path: ic_sector_cache.json
           key: ic-sector-${{ github.run_id }}
       # 要 commit 的檔案：
-      #   stock_states.json    當天已通知名單、市場趨勢（NORMAL/BEAR）狀態、執行鎖（程式中斷重跑時不會重複通知；COMPLETED 後重複觸發直接忽略）
-      #   signal_history.json  追蹤清單（A1 待收盤確認 → A1 追蹤 / A2 池、B 池等待日數；收盤結算後更新）
-      #   initial_pools.json   v70 新增：收盤後選池的結果（A1 候選池、A1 追蹤、A2 池、B 候選池、分時量矩陣、指數前 19 日收盤），隔天盤中唯讀。
+      #   stock_states.json    當天已通知名單、市場趨勢（NORMAL/BEAR）狀態、13:00 出場彙整是否已做、執行鎖（程式中斷重跑時不會重複通知；COMPLETED 後重複觸發直接忽略）
+      #   signal_history.json  追蹤清單（待收盤確認 → 追蹤名單，收盤結算後更新；v72 只有這兩個名單）
+      #   initial_pools.json   v70 新增：收盤後選池的結果（候選池、追蹤名單、分時量矩陣、指數前 19 日收盤），隔天盤中唯讀。
       #                        沒 commit 成功 = 明天沒有候選池 = 明天不發訊號，所以 push 失敗要讓這一步失敗（會觸發下面的失敗通知）。
       # institutional.json 是傍晚 baseline 產出、radar 只讀，這裡不 commit。
       # push 前先 pull --rebase --autostash，並重試 3 次，避免和其他 workflow 的 commit 衝突；3 次都失敗才算失敗。
