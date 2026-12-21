@@ -44,7 +44,6 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests aiohttp
           pip install "fubon-neo==2.5.0"
-          python -c "from fubon_neo.fugle_marketdata.rest.base_rest import FugleAPIError; print('import OK')"
       - name: 還原憑證
         run: echo "${{ secrets.FUBON_CERT_B64 }}" | base64 -d > fubon.p12
       - name: 抓取官方法人資料
