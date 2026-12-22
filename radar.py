@@ -29,7 +29,7 @@
   通知版面：標題【通知】（站上三均線第 2 天才放量的標題是【放量】）＋現價＋「同族群今日第 N 檔」（純顯示，不影響是否通知）＋出場參考價＋法人近 5 日買賣超＋其他資訊；不再列進場條件。
   出場參考價：賣一半 = 跌破 MA5（收盤價低於「前 4 日收盤平均」）或跌破昨收；全賣 = 跌破 MA10（收盤價低於「前 9 日收盤平均」）。價位用通知當天的資料算，均線每天會移動。
 【13:00 出場彙整】13:00 之後的第一輪掃描，把「今天盤中通知過的股票」逐檔用現價對照通知裡的出場價：跌破 MA10 → 全出；跌破 MA5 或昨收 → 賣一半；彙整成「一則」Telegram。
-  只檢查一次（記在 stock_states.json，續跑不會重發）；沒有任何一檔需要處理時不發（EXIT_CHECK_SEND_EMPTY = True 才會發「無需處理」）。只看今天通知的，不含前幾天的追蹤名單。
+  只檢查一次（記在 stock_states.json，續跑不會重發）；每個交易日 13:00 一定會發這一則：有股票要動作就列出全出 / 賣一半；沒有（包含今天沒有任何通知）就發「今日無股票需要動作」。只看今天通知的，不含前幾天的追蹤名單。
 【13:35 收盤結算】用富邦最終快照（closePrice 且非試撮）；待確認的首發突破 → 收盤確認成功進追蹤名單，未站穩不進（記錄在 closed）；追蹤名單依上面的規則移出；
   寫 signal_history.json、pool_report.csv。結算完接著「收盤後選池」；選池成功才發【盤後運算】（取代舊的 13:35 盤後總結，避免同一天通知兩次）；選池失敗才補發盤後總結＋警告。
 【檔案】initial_pools.json（收盤後選池產出，隔天盤中唯讀）、institutional.json（baseline 傍晚產出，radar 盤前讀）、signal_history.json（待確認＋追蹤名單）、
@@ -177,7 +177,6 @@ TRACK_MISS_DAYS = 3                 # 連續幾天抓不到收盤資料 → 資�
 # ---- 13:00 出場彙整（只看今天盤中通知過的股票；彙整成一則）----
 EXIT_CHECK_ENABLED = True
 EXIT_CHECK_TIME = (13, 0)           # 這個時間之後的第一輪掃描就檢查一次（延遲啟動、但還沒過 13:25 也會補做）
-EXIT_CHECK_SEND_EMPTY = False       # 全部都沒跌破時要不要仍發一則「無需處理」；False = 不發
 
 # ---- 法人（官方：證交所 T86、櫃買；只當參考，不是篩選條件）----
 INST_DAYS = 5                       # 記錄近 5 個交易日
@@ -2541,11 +2540,15 @@ def exit_scan(triggered: dict, bases: dict, rows: dict) -> dict:
 
 
 def build_exit_message(res: dict, now: datetime) -> str:
-    """13:00 出場彙整（一則）：標題 → ⛔ 全出 → 🟠 賣一半 → ✅ 其餘未跌破（區塊之間空一行）。沒有任何通知過的股票，或沒有任何一檔需要處理（且 EXIT_CHECK_SEND_EMPTY = False）→ 回傳空字串（不發）。"""
+    """13:00 出場彙整（一則，每個交易日 13:00 一定發送）。
+    有股票要動作（全出或賣一半）：標題（今日通知／全出／賣一半檔數）→ ⛔ 全出 → 🟠 賣一半 → ✅ 其餘未跌破（區塊之間空一行）。
+    沒有股票要動作（包含今天沒有任何通知）：「⏰ 【13:00 出場提醒】今日無股票需要動作」；若有取不到現價、沒檢查到的，另外多一行 ⚠️ 提醒。"""
     n_all, n_half, n_hold, n_none = len(res["all"]), len(res["half"]), len(res["hold"]), len(res["nodata"])
-    if n_all + n_half + n_hold + n_none == 0 or (n_all + n_half == 0 and not EXIT_CHECK_SEND_EMPTY):
-        return ""
     hhmm = now.strftime("%H:%M")
+    warn = f"⚠️ {n_none} 檔取不到現價或出場價，未檢查：{'、'.join(res['nodata'])}" if n_none else ""
+    if n_all + n_half == 0:
+        head = f"⏰ <b>【{hhmm} 出場提醒】</b>今日無股票需要動作"
+        return head + (f"\n\n{warn}" if warn else "")
 
     def row_line(it: dict, reasons: str) -> str:
         np_ = it.get("notify_price")
@@ -2568,8 +2571,8 @@ def build_exit_message(res: dict, now: datetime) -> str:
     tail = []
     if n_hold:
         tail.append(f"✅ 其餘 {n_hold} 檔尚未跌破 MA5／昨收／MA10：{'、'.join(it['code'] for it in res['hold'])}")
-    if n_none:
-        tail.append(f"⚠️ {n_none} 檔取不到現價或出場價，未檢查：{'、'.join(res['nodata'])}")
+    if warn:
+        tail.append(warn)
     if tail:
         blocks.append(tail)
     total = n_all + n_half + n_hold + n_none
