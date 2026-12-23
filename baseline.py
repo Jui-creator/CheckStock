@@ -1,7 +1,7 @@
-"""法人資料 baseline.py（v70.6）：每個交易日傍晚（建議 18:00 之後，由 Google Apps Script 呼叫 baseline.yml）執行。
-v70 起 baseline 只做一件事：算「官方外資、投信近 5 日買賣超」→ 寫 institutional.json；隔天 radar 盤前讀它，貼到 A1 通知的法人燈號。
-A1 / A2 / B 選池、分時量矩陣、指數基準都已經搬到 radar 收盤後（13:35 結算完接著做），這裡不再碰。
-v70.2：A1 追蹤改為無固定期限狀態機；baseline 只算法人，版本同步，不執行 A1/A2 階段邏輯。
+"""法人資料 baseline.py（v72）：每個交易日傍晚（建議 18:00 之後，由 Google Apps Script 呼叫 baseline.yml）執行。
+v70 起 baseline 只做一件事：算「官方外資、投信近 5 日買賣超」→ 寫 institutional.json；隔天 radar 盤前讀它，貼到首發突破通知的法人燈號。
+選池、分時量矩陣、指數基準都已經搬到 radar 收盤後（13:35 結算完接著做），這裡不再碰。
+v72：跟著 radar 拿掉 A2、B 池；原本只替 B 池標的用富邦補法人資料的那段（fubon_fill）一併刪除，其餘邏輯不變。
 為什麼法人要等傍晚：證交所三大法人買賣超日報、櫃買三大法人日報約傍晚才公布；收盤後 13:35 還沒有。
 v70.1 修正（某天櫃買 10/13 沒有資料）：
   ① 舊版對「不是最新的那幾天」只試 1 次，遇到一次暫時性斷線（例如 ChunkedEncodingError）就放棄，該日整個市場變成 ➖。
@@ -12,9 +12,9 @@ v70.1 修正（某天櫃買 10/13 沒有資料）：
   0. 重複觸發保護：institutional.json 已經是這個交易日（T 日）而且上市、上櫃都取得、近 5 日也沒有缺 → 直接結束（要強制重跑：workflow 勾 force，或環境變數 FORCE=1）
   1. T 日 = 富邦 2330 日 K 的最後交易日，或 initial_pools.json 的基準日（收盤後選池已經用今天當基準日，但富邦日 K 16:30 才有今天）取較新的
   2. 官方法人（證交所 T86 ＋ 櫃買）近 5 個交易日；櫃買表頭沒有法人名稱 → 依固定位置解析並用「三大法人合計」驗算
-  3. 仍缺的日子：用昨晚的 institutional.json 補回；B 池標的再不行才用富邦 institutional_trades 逐檔補
+  3. 仍缺的日子：用昨晚的 institutional.json 補回，補不到才留 ➖
   4. 原子寫入 institutional.json（只含外資、投信，單位：張，最舊→最新），發一則 Telegram
-需要同資料夾的 radar.py（v70.6：官方法人抓取與解析函式在那裡）。
+需要同資料夾的 radar.py（v72：官方法人抓取與解析函式在那裡）。
 環境變數：TELEGRAM_TOKEN、TELEGRAM_CHAT_ID、FUBON_ID、FUBON_API_KEY、FUBON_CERT_PASS、FORCE（可選）
 """
 import os
@@ -164,31 +164,9 @@ def still_missing(table: dict, inst_by_day: dict, day_keys: list) -> list:
     return out
 
 
-def fubon_fill(feed, table: dict, targets: dict, day_list: list) -> int:
-    """官方沒拿到的日子，改用富邦 ownership.institutional_trades 逐檔補（targets = {代號: 市場}，目前只補 B 池標的）。
-    富邦只回傳「有法人進出」的日子，沒有那一筆的日子當 0（呼叫端的既有慣例）。回傳補到幾檔。"""
-    keys = [d.isoformat() for d in day_list]
-    n = 0
-    for code, mk in targets.items():
-        rec = table.get(code)
-        if rec and all(x is not None for x in rec["f"]):
-            continue
-        d = feed.institutional(code, day_list[0], day_list[-1])
-        if d is None:
-            continue
-        rec = rec or {"m": mk, "f": [None] * len(keys), "t": [None] * len(keys)}
-        for i, k in enumerate(keys):
-            if rec["f"][i] is None:
-                f, t = d.get(k, (0.0, 0.0))
-                rec["f"][i], rec["t"][i] = round(f / 1000.0, 1), round(t / 1000.0, 1)
-        table[code] = rec
-        n += 1
-    return n
-
-
 def main() -> int:
     print("=" * 55, flush=True)
-    print("法人資料 baseline.py v70.6（官方外資、投信近 5 日買賣超 → institutional.json）", flush=True)
+    print("法人資料 baseline.py v72（官方外資、投信近 5 日買賣超 → institutional.json）", flush=True)
     print("=" * 55, flush=True)
     feed = rd.FubonFeed()
     try:
@@ -230,12 +208,8 @@ def main() -> int:
     restored = merge_previous(table, old, days)                      # 重試後仍缺的日子：用昨晚的檔案補回
     if restored:
         print(f"[法人] 用昨晚的 institutional.json 補回 {restored} 格（官方這幾天沒抓到的資料）", flush=True)
-    filled = 0
-    targets = {cd: (e.get("market") or "tse") for cd, e in ((init or {}).get("B_candidates") or {}).items()}
+    filled = 0                                                       # 保留 meta 欄位（v72 不再用富邦逐檔補）
     gaps = still_missing(table, inst_by_day, days)
-    if targets and rd.INST_FALLBACK_FUBON and gaps:
-        filled = fubon_fill(feed, table, targets, day_list)
-        print(f"[法人] 官方沒拿到的日子，B 池標的改用富邦補 {filled} 檔", flush=True)
     miss_txt = [f"{lb} {k[5:].replace('-', '/')}" for lb, k in gaps]
     obj = {"rule": rd.INST_RULE,
            "meta": {"t_date": t_day, "days": days, "built_at": rd.now_tw().isoformat(timespec="seconds"), "tse_ok": tse_ok, "otc_ok": otc_ok,
@@ -248,11 +222,11 @@ def main() -> int:
     if restored:
         lines.append(f"　　官方有幾天暫時抓不到，已用昨晚的資料補回 {restored // 2:,} 筆")
     if not (tse_ok and otc_ok):
-        lines.append("⚠️ T 日有市場沒取得：A1 通知的法人燈號會顯示 ➖（只是參考，不影響選股）。官方資料較晚公布時，可再手動跑一次 baseline（勾 force）")
+        lines.append("⚠️ T 日有市場沒取得：首發突破通知的法人燈號會顯示 ➖（只是參考，不影響選股）。官方資料較晚公布時，可再手動跑一次 baseline（勾 force）")
     older = [(lb, k) for lb, k in gaps if k != t_day]
     if older:
         lines.append("⚠️ 重試與補回後仍然缺：" + "、".join(f"{lb} {k[5:].replace('-', '/')}" for lb, k in older)
-                     + "。A1 通知對應那一格會顯示 ➖（只是參考，不影響選股）；手動再跑一次 baseline（勾 force）通常就能補上")
+                     + "。首發突破通知對應那一格會顯示 ➖（只是參考，不影響選股）；手動再跑一次 baseline（勾 force）通常就能補上")
     if base_date and base_date != t_day:
         lines.append(f"⚠️ 收盤後選池的基準日是 {base_date}，和法人 T 日 {t_day} 不同：明天 radar 會因為日期不符而不貼法人資料")
     shown = [n for n in notes if any(n.startswith(f"{lb} {k}") for lb, k in gaps)]
