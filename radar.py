@@ -15,7 +15,8 @@
   （成交量比官方日 K 約少 1～2%：官方含盤後零股／定價；隔天預抓到的就是官方值，自動修正）。
 【市場趨勢：只有 NORMAL / BEAR 兩態（上市用加權、上櫃用櫃買，各自獨立）；多頭 NORMAL 用紅圈 🔴、空頭 BEAR 用綠圈 🟢】
   即時月線 MA20 =（前 19 個完整交易日指數收盤 + 盤中即時指數）/ 20：前 19 日收盤收盤後算好存進 initial_pools.json（closes19），盤中每 15 秒用最新指數明確算出即時 MA20 再比較。
-  NORMAL（指數在即時月線上）：正常掃描候選池。BEAR（指數在即時月線下）：該市場的個股「不掃描、不發任何新訊號」；已經通知、等收盤確認的，13:35 仍照常結算。
+  大盤多空（SCAN_IN_BEAR）：預設 True = 不論 NORMAL 或 BEAR，只要個股符合首發突破的 6 個條件就照常通知，大盤月線狀態只做顯示（啟動訊息、趨勢切換通知、盤後運算）。
+  SCAN_IN_BEAR = False 才恢復舊規則：BEAR（指數在即時月線下）時該市場的個股「不掃描、不發任何新訊號」；已經通知、等收盤確認的，13:35 仍照常結算。
   讀不到指數時（該市場與加權都沒有）視為 NORMAL（啟動訊息會警告）。
   切換防抖：NORMAL→BEAR 連續 2 輪低於即時月線；BEAR→NORMAL 站回即時月線並連續維持 5 分鐘；正式切換才 Telegram 通知一次（REGIME_NOTIFY = False 可關掉這則通知）。
   沒有 Hard Freeze，也沒有 DATA_ERROR_FREEZE。
@@ -26,7 +27,7 @@
   首發突破：站上三均線 N 日內（昨日以前連續站上不超過 N-1 天，N = BREAKOUT_LATE_DAYS = 2）；現價同時站上盤中即時 MA5/10/20；漲幅 > 2%；現價 > 開盤價；現價 > 即時 VWAP；預估全日量 ≥ 1,000 張；
       同期量比 ≥ 1.5（等價於預估全日量 ≥ 5 日均量 × 倍數）；預估全日成交額 ≥ 25 億。
   「這一波」已通知過（在追蹤名單、或今天已通知待收盤確認）的，站上三均線第 2 天以後不會重複通知。
-  通知版面：標題【通知】（站上三均線第 2 天才放量的標題是【放量】）＋現價＋「同族群今日第 N 檔」（純顯示，不影響是否通知）＋出場參考價＋法人近 5 日買賣超＋其他資訊；不再列進場條件。
+  通知版面：標題【通知】（站上三均線第 2 天才放量的標題是【放量】）＋現價＋「同族群今日第 N 檔」（純顯示，不影響是否通知）＋「🔴 加權指數：多頭／🟢 櫃買指數：空頭」（通知當下，該股所屬市場的指數月線狀態：上市看加權、上櫃看櫃買，純顯示）＋出場參考價＋法人近 5 日買賣超＋其他資訊；不再列進場條件。
   出場參考價：賣一半 = 跌破 MA5（收盤價低於「前 4 日收盤平均」）或跌破昨收；全賣 = 跌破 MA10（收盤價低於「前 9 日收盤平均」）。價位用通知當天的資料算，均線每天會移動。
 【13:00 出場彙整】13:00 之後的第一輪掃描，把「今天盤中通知過的股票」逐檔用現價對照通知裡的出場價：跌破 MA10 → 全出；跌破 MA5 或昨收 → 賣一半；彙整成「一則」Telegram。
   只檢查一次（記在 stock_states.json，續跑不會重發）；每個交易日 13:00 一定會發這一則：有股票要動作就列出全出 / 賣一半；沒有（包含今天沒有任何通知）就發「今日無股票需要動作」。只看今天通知的，不含前幾天的追蹤名單。
@@ -157,7 +158,7 @@ PREFILTER_RATIO = 0.4
 PREFILTER_MIN_UNIVERSE = 150
 FETCH_MIN_COVERAGE = 0.6
 
-# ---- 首發突破（盤中訊號，純硬條件；大盤在月線下 = BEAR 時整個市場不掃描）----
+# ---- 首發突破（盤中訊號，純硬條件；大盤多空是否影響掃描由 SCAN_IN_BEAR 決定）----
 BREAKOUT_ENABLED = True
 BREAKOUT_CHG_MIN = 2.0              # 漲幅 > 2%；不設上限
 BREAKOUT_LATE_DAYS = 2              # 站上三均線後第幾個交易日內都算「首次放量」。N = 1 → 只有站上當天（舊規則：昨收 ≤ 昨日最高均線）；
@@ -196,7 +197,13 @@ TPEX_HEADERS = {**OFFICIAL_HEADERS, "Referer": "https://www.tpex.org.tw/zh-tw/ma
 # ---- 市場趨勢（NORMAL / BEAR）----
 REGIME_ENTER_BEAR_ROUNDS = 2        # NORMAL → BEAR：連續 2 輪低於即時月線
 REGIME_EXIT_HOLD_SEC = 300          # BEAR → NORMAL：站回即時月線並連續維持 5 分鐘
-REGIME_NOTIFY = True                # 趨勢「正式切換」（轉空頭＝暫停掃描／恢復多頭＝恢復掃描）是否發 Telegram；False = 不發（BEAR 時照樣不掃描）
+REGIME_NOTIFY = True                # 趨勢「正式切換」（轉空頭／恢復多頭）是否發 Telegram；False = 不發
+SCAN_IN_BEAR = True                 # True = 大盤在月線下（BEAR）也照常掃描、照常通知（6 個條件全過就發）；False = BEAR 時該市場不掃描、不通知（舊規則）
+
+
+def bear_tag() -> str:
+    """顯示用：只有「BEAR 不掃描」生效時才標示（不掃描）。"""
+    return "" if SCAN_IN_BEAR else "（不掃描）"
 
 # ---- 分時量矩陣（夜間預計算；盤中只查表）----
 R_DAYS = 20                         # 取樣近 20 個交易日（每分鐘佔比取中位數）
@@ -2491,6 +2498,18 @@ def group_rank_today(industry):
     return sum(1 for v in STATE["triggered"].values() if v.get("industry") == industry) or None
 
 
+def regime_now_line(regime, market) -> str:
+    """通知用：只顯示「這檔股票所屬市場」的指數狀態：上市 → 「🔴 加權指數：多頭」、上櫃 → 「🟢 櫃買指數：空頭」（多頭 NORMAL = 紅圈、空頭 BEAR = 綠圈）。
+    讀的是「發出通知當下」的月線狀態，與 Regime.mode() 判斷個股用的是同一個指數（該市場沒有指數資料時退回加權，這時會顯示加權指數）。
+    沒有任何指數資料 → 回傳空字串（通知不顯示這一行）。只顯示，不影響是否通知。"""
+    if regime is None or not getattr(regime, "w", None):
+        return ""
+    w = regime.w.get(market) or regime.w.get("tse") or regime.w.get("otc")
+    if w is None:
+        return ""
+    return f"🔴 {w.name}指數：多頭" if w.state != "BEAR" else f"🟢 {w.name}指數：空頭"
+
+
 def build_breakout_message(sig: dict, n_today: int, now: datetime) -> str:
     """一則訊息一檔股票。標題【通知】；站上三均線第 2 天才放量的標題是【放量】並多一行說明。不列進場條件、不附停損價。
     盤中通知；收盤站穩三均線才會納入追蹤名單。"""
@@ -2501,6 +2520,8 @@ def build_breakout_message(sig: dict, n_today: int, now: datetime) -> str:
         lines.append(f"🕐 <b>站上三均線第 {sig['above_days'] + 1} 天首次放量</b>（昨天已收在三均線之上）")
     lines += ["━━━━━━━━━━━━━━━",
               f"📈 <b>現價：{sig['price']:.2f} ({_pc(sig['chg'])})</b>｜開 {_p2(sig.get('open'))}"]
+    if sig.get("regime_line"):
+        lines.append(sig["regime_line"])
     if sig.get("group_n"):
         lines.append(f"▫️ 同族群今日第 {sig['group_n']} 檔")
     lines += exit_price_lines(sig)
@@ -2588,9 +2609,9 @@ def build_regime_message(ev: str, w, now: datetime) -> str:
     who = "上市" if w.name == "加權" else "上櫃"
     if ev == "TO_BEAR":
         return (f"🟢 <b>【市場趨勢：空頭 BEAR】</b> {t_now}\n{w.name} 連續 {REGIME_ENTER_BEAR_ROUNDS} 輪低於盤中即時月線"
-                f"（現 {cur}｜即時 MA20 {ma}｜穿越價 {w.p:,.2f}）\n{who}個股暫停掃描、不發首發突破通知（已通知、待收盤確認的照常結算）")
+                f"（現 {cur}｜即時 MA20 {ma}｜穿越價 {w.p:,.2f}）\n" + (f"{who}個股照常掃描首發突破（BEAR 不影響通知）" if SCAN_IN_BEAR else f"{who}個股暫停掃描、不發首發突破通知（已通知、待收盤確認的照常結算）"))
     return (f"🔴 <b>【市場趨勢：多頭 NORMAL】</b> {t_now}\n{w.name} 站回盤中即時月線並連續維持 {REGIME_EXIT_HOLD_SEC // 60} 分鐘"
-            f"（現 {cur}｜即時 MA20 {ma}｜穿越價 {w.p:,.2f}）\n{who}個股恢復掃描首發突破")
+            f"（現 {cur}｜即時 MA20 {ma}｜穿越價 {w.p:,.2f}）\n" + (f"{who}個股照常掃描首發突破" if SCAN_IN_BEAR else f"{who}個股恢復掃描首發突破"))
 # ---------- 盤後總結（v72：只有追蹤名單）----------
 def _slash_date(day) -> str:
     """'2026-10-16' → '2026/10/16'。"""
@@ -2661,7 +2682,7 @@ def regime_lines(regime, compact: bool = False) -> list:
         return ["🌡️ 市場趨勢：⚠️ initial_pools.json 沒有指數基準資料（前 19 日收盤），暫以 NORMAL 處理"]
     out = []
     for mk, w in regime.w.items():
-        icon = "🟢 BEAR 空頭（不掃描）" if w.state == "BEAR" else "🔴 NORMAL 多頭"
+        icon = f"🟢 BEAR 空頭{bear_tag()}" if w.state == "BEAR" else "🔴 NORMAL 多頭"
         if compact:
             out.append(f"🌡️ {w.name}：{icon}｜正式切換 {w.switches} 次")
         else:
@@ -2692,7 +2713,7 @@ def _startup_trend_lines(regime) -> list:
     if regime is None or not regime.w:
         return out + ["   • ⚠️ initial_pools.json 沒有指數基準資料（前 19 日收盤），暫以 NORMAL 處理"]
     for mk, w in regime.w.items():
-        icon = "🟢 BEAR 空頭（不掃描）" if w.state == "BEAR" else "🔴 NORMAL 多頭"
+        icon = f"🟢 BEAR 空頭{bear_tag()}" if w.state == "BEAR" else "🔴 NORMAL 多頭"
         ref = w.last_reading if w.last_reading is not None else w.last_close
         ma = f"{w.ma20(ref):,.0f}" if ref else "—"
         lc = f"{w.last_close:,.0f}" if w.last_close else "—"
@@ -2723,7 +2744,7 @@ def build_startup_message(init: dict, init_note: str, regime, pools: dict, pool_
         sections.append([f"⚠️ {pool_note}"])
     sections.append([
         "📋<b>規則摘要</b>",
-        "   • <b>首發突破</b>（大盤在月線上才掃描）：",
+        "   • <b>首發突破</b>" + ("：" if SCAN_IN_BEAR else "（大盤在月線上才掃描）："),
         f"      1️⃣站上 MA5/10/20（站上{BREAKOUT_LATE_DAYS}日內）",
         f"      2️⃣漲>{BREAKOUT_CHG_MIN:g}% ＋ 紅K ＋ 現價>VWAP",
         f"      3️⃣同期量比≥{BREAKOUT_VOL_RATIO:g}",
@@ -2732,9 +2753,9 @@ def build_startup_message(init: dict, init_note: str, regime, pools: dict, pool_
         "   • <b>出場參考價</b>：跌破 MA5 賣一半、跌破 MA10 全賣"])
     sections.append([
         "⚙️<b>大盤切換</b>：",
-        "   • ≥月線=NORMAL（掃描）",
-        f"   • 連續{REGIME_ENTER_BEAR_ROUNDS}輪低於=BEAR（暫停掃描）",
-        f"   • 站回{REGIME_EXIT_HOLD_SEC // 60}分鐘=NORMAL（恢復掃描）"])
+        "   • ≥月線=NORMAL" + ("" if SCAN_IN_BEAR else "（掃描）"),
+        f"   • 連續{REGIME_ENTER_BEAR_ROUNDS}輪低於=BEAR" + ("（只顯示，仍照常掃描通知）" if SCAN_IN_BEAR else "（暫停掃描）"),
+        f"   • 站回{REGIME_EXIT_HOLD_SEC // 60}分鐘=NORMAL" + ("" if SCAN_IN_BEAR else "（恢復掃描）")])
     sections.append(
         ["🎯<b>追蹤名單</b>（收盤跌破 MA10／突破日低點才移出）",
          f"   • 共 {len(tracking)} 檔"] + _stock_list_lines(tracking, tracking))
@@ -2781,8 +2802,8 @@ def export_pool_csv(day_str: str, rows: list) -> pathlib.Path:
 # =========================
 # 盤中判斷（只掃描夜間 initial_pools.json 裡的候選股；分時量權重直接查表）
 # =========================
-def evaluate_breakout(base: dict, table, row: dict, x: float, funnel: dict):
-    """首發突破（純硬條件）。符合回傳訊號 dict，否則 None。呼叫端保證大盤不在月線下（BEAR 不會進到這裡）。"""
+def evaluate_breakout(base: dict, table, row: dict, x: float, funnel: dict, mode: str = "NORMAL"):
+    """首發突破（純硬條件）。符合回傳訊號 dict，否則 None。mode = 該股所屬市場當下的大盤狀態（只記錄在 signals，不影響判斷）。"""
     price = _f(row.get("lastPrice"))
     if not price or price <= 0 or base["avg_5d_vol_simple"] < MIN_VOL5_LOTS:
         return None
@@ -2803,7 +2824,7 @@ def evaluate_breakout(base: dict, table, row: dict, x: float, funnel: dict):
             "ma5": mas[0], "ma10": mas[1], "ma20": mas[2], "vwap": vwap, "vwap_pct": (price / vwap - 1) * 100.0,
             "exit_half": base.get("ma5_cut"), "exit_all": base.get("ma10_cut"),
             "vol": vol, "val": val, "est": est, "avg5": base["avg_5d_vol_simple"], "inst5": base.get("inst5"),
-            "inst5_f": base.get("inst5_f"), "inst5_t": base.get("inst5_t"), "mode": "NORMAL"}
+            "inst5_f": base.get("inst5_f"), "inst5_t": base.get("inst5_t"), "mode": mode}
 
 
 def apply_double_confirm(candidates: list, now: datetime, pending: dict) -> list:
@@ -2845,7 +2866,7 @@ def debug_line(base: dict, table, row: dict, x: float, mode: str, pools: dict) -
     est = estimate_full(vol, val, table, x, base["avg_5d_vol_simple"]) if table else None
     vw = vwap_of(vol, val)
     t_e = pools["tracking"].get(base["code"])
-    return (f"[診斷 {base['code']} {base['name']}] 趨勢 {mode}{'（不掃描）' if mode == 'BEAR' else ''}｜價 {price}｜昨收 {base['yest_close']} 昨日最高均線 {base['prev_ma_max']:.2f}｜已連續站上三均線 {above_days_of(base)} 天（N={BREAKOUT_LATE_DAYS}）"
+    return (f"[診斷 {base['code']} {base['name']}] 趨勢 {mode}{bear_tag() if mode == 'BEAR' else ''}｜價 {price}｜昨收 {base['yest_close']} 昨日最高均線 {base['prev_ma_max']:.2f}｜已連續站上三均線 {above_days_of(base)} 天（N={BREAKOUT_LATE_DAYS}）"
             f"｜即時 MA5/10/20 {mas[0]:.2f}/{mas[1]:.2f}/{mas[2]:.2f}｜VWAP {'無' if vw is None else round(vw, 2)}"
             f"｜R {'無' if not est else round(est['R'], 3)} 預估量 {'無' if not est else round(est['est_vol'])}（5日均量 {base['avg_5d_vol_simple']:.0f}）"
             f"同期量比 {'無' if not est or est['sync_ratio'] is None else round(est['sync_ratio'], 2)}"
@@ -2854,7 +2875,8 @@ def debug_line(base: dict, table, row: dict, x: float, mode: str, pools: dict) -
 
 def process_poll(snap: dict, ctx: dict, regime, now: datetime, funnel: dict):
     """逐檔判斷，回傳「通過二次確認」的新首發突破訊號清單。只掃描候選池（initial_pools.json 的 candidates）。
-    該股所屬市場的指數在即時月線下（BEAR）→ 這檔不掃描、不通知（funnel["bear"] 記錄略過的人次）。"""
+    SCAN_IN_BEAR = True（預設）：大盤多空不影響掃描，BEAR 時一樣評估、一樣通知。
+    SCAN_IN_BEAR = False：該股所屬市場的指數在即時月線下（BEAR）→ 這檔不掃描、不通知（funnel["bear"] 記錄略過的人次）。"""
     bases, matrix, cand_set, pools = ctx["bases"], ctx["matrix"], ctx["cand"], ctx["pools"]
     xs = {mkt: snapshot_minutes(meta, now) for mkt, meta in snap["meta"].items()}
     found = []
@@ -2869,13 +2891,13 @@ def process_poll(snap: dict, ctx: dict, regime, now: datetime, funnel: dict):
         x = xs.get(mkt, minutes_since_open(now))
         if code in DEBUG_STOCK_CODES:
             print(debug_line(base, table, row, x, mode, pools), flush=True)
-        if mode == "BEAR":
+        if mode == "BEAR" and not SCAN_IN_BEAR:
             funnel["bear"] = funnel.get("bear", 0) + 1
             continue
         if x < EVAL_START_MINUTE:
             continue
         if BREAKOUT_ENABLED and base["liquid"] and code not in STATE["triggered"] and not late_blocked(code, base, pools):
-            sig = evaluate_breakout(base, table, row, x, funnel)
+            sig = evaluate_breakout(base, table, row, x, funnel, mode)
             if sig:
                 found.append(sig)
     funnel["pend"] = funnel.get("pend", 0) + len(found)
@@ -3124,7 +3146,7 @@ async def run_post_close(bases: dict, feed, loop, today: date_cls, pools: dict, 
 # =========================
 async def main_async() -> None:
     print("=" * 55, flush=True)
-    print(f"飆股雷達 {RADAR_VERSION}：首發突破＋追蹤名單｜月線下不掃描｜13:00 出場彙整｜行情富邦 Neo API｜收盤後預算 initial_pools.json｜盤中只查表", flush=True)
+    print(f"飆股雷達 {RADAR_VERSION}：首發突破＋追蹤名單｜{'BEAR 也照常掃描' if SCAN_IN_BEAR else '月線下不掃描'}｜13:00 出場彙整｜行情富邦 Neo API｜收盤後預算 initial_pools.json｜盤中只查表", flush=True)
     print("=" * 55, flush=True)
     current = now_tw()
     print(f"[程序啟動] PID={os.getpid()}, GITHUB_RUN_ID={os.environ.get('GITHUB_RUN_ID', 'LOCAL')}, "
@@ -3315,6 +3337,7 @@ async def main_async() -> None:
             for sig in sorted(sigs, key=lambda s: -s["est"]["val"]):
                 STATE["triggered"][sig["code"]] = {"time": current.strftime("%H:%M:%S"), "price": sig["price"], "industry": sig.get("industry", "")}
                 sig["group_n"] = group_rank_today(sig.get("industry"))
+                sig["regime_line"] = regime_now_line(regime, sig.get("market"))
                 STATE["signals"].append(signal_row(sig, current, "首發突破"))
                 pool_pending_add(pools, sig, today_str, current)
                 enqueue_alert(build_breakout_message(sig, len(STATE["triggered"]), current))
@@ -3333,7 +3356,7 @@ async def main_async() -> None:
             if polls % 4 == 1:
                 print(f"    樣本 {sample_line(snap)}｜趨勢 {[(w.name, w.state) for w in regime.w.values()]}", flush=True)
             if polls % 20 == 0:
-                print(f"[漏斗/最近 20 輪累計人次] 月線下略過 {funnel.get('bear', 0)}｜漲幅>{BREAKOUT_CHG_MIN:g}% {funnel['chg']} → 紅K {funnel['red']} → 同時站上三均線 {funnel['cross']} → VWAP {funnel['vwap']} "
+                print(f"[漏斗/最近 20 輪累計人次] {'' if SCAN_IN_BEAR else '月線下略過 ' + str(funnel.get('bear', 0)) + '｜'}漲幅>{BREAKOUT_CHG_MIN:g}% {funnel['chg']} → 紅K {funnel['red']} → 同時站上三均線 {funnel['cross']} → VWAP {funnel['vwap']} "
                       f"→ 同期量比 {funnel['vol']} → 成交額 {funnel['turn']} → 待確認 {funnel['pend']} → 首發突破通過 {funnel['conf']}", flush=True)
                 funnel = {k: 0 for k in funnel}
             await asyncio.sleep(max(1.0, POLL_INTERVAL - elapsed))
