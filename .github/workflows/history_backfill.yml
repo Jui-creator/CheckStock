@@ -4,7 +4,7 @@ on:
   # 兩種用法（三個勾選框最多勾一個）：
   #   情境一. 上線時一次性補歷史：什麼都不勾（signal_history.json 已有內容時會中止，要勾 force 才會「只新增不存在的代號」）。
   #      用日 K 往回重播 → 補好 signal_history.json → 接著選池產生 initial_pools.json。耗時約 55～70 分鐘。
-  #      v72：重播時，該市場指數當天收盤在月線下的訊號會略過（與 radar 的「月線下不掃描」一致），明細見 backfill_report.csv。
+  #      v72：radar 的 SCAN_IN_BEAR = True（預設）時，重播不做月線過濾（大盤在月線下也照常重播，與 radar 一致）；改成 False 才會略過月線下的訊號並列在 backfill_report.csv。
   #   情境二. 規則改了、想讓明天就生效：只勾 rescan_only。
   #      不重播、不補標的、不改追蹤清單；只用現在的 signal_history.json 重新選池，覆寫 initial_pools.json。
   #      前提：radar 當天 13:35 已經結算過（signal_history.json 的結算日 = 最新交易日），否則會中止。耗時約 50～60 分鐘，會再發一則【盤後運算】。
