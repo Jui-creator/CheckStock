@@ -4,7 +4,7 @@
   08:00~09:00  daily.yml    → radar.py    ：盤前載入 → 背景預抓全市場日 K → 盤中 15 秒掃描 → 13:00 出場彙整 → 13:35 結算 → 【收盤後選池】→ 寫 initial_pools.json（明天用）
   18:00 後     baseline.yml → baseline.py ：只算官方外資、投信近 5 日買賣超 → 寫 institutional.json（隔天 radar 盤前讀取）
   補歷史（只跑一次）history_backfill.yml → backfill_history.py：用日 K 重播最近 10 日，補好 signal_history.json，最後順便做一次收盤後選池
-  radar.py 一律用 Asia/Taipei 判斷時間：09:00 前啟動就等到開盤；09:05 後才啟動視為「延遲啟動」，先暖機 2 輪再開放訊號；
+  radar.py 一律用 Asia/Taipei 判斷時間：09:00 前啟動就等到開盤；09:01（= 09:00 + EVAL_START_MINUTE）後才啟動視為「延遲啟動」，先暖機 2 輪再開放訊號；
   13:25 後才啟動只做收盤結算＋選池（約 46 分鐘，因為沒有預抓）。同一交易日 stock_states.json 已標 COMPLETED 時，重複觸發直接忽略。
 【收盤後選池（13:35 之後，radar 自己做）】
   資料來源：① 背景預抓（radar 一啟動就在背景慢慢抓，富邦限速約每秒 1 次）的「截至昨天」全市場日 K、產業別、候選股 1 分 K；
@@ -23,7 +23,7 @@
 【追蹤名單（無固定追蹤期限）】首發突破盤中通知後先放「待收盤確認」；13:35 收盤站上 MA5/MA10/MA20 且未跌破當日最低 → 納入追蹤名單。
   之後每天收盤結算：收盤 < MA10 或 < 突破日低點 → 立即移出；連續 3 天抓不到收盤資料 → 移出。追蹤名單只做記錄與「同一波不重複通知」，不會再觸發任何訊號。
   不做持股登錄（雷達不知道你有沒有買）。
-【盤中（radar.py）】09:05~13:24:45 每 15 秒一輪，連續 2 輪符合才通知；13:25 起停止所有新的個股訊號。
+【盤中（radar.py）】09:01（EVAL_START_MINUTE）~13:24:45 每 15 秒一輪，連續 2 輪符合才通知；13:25 起停止所有新的個股訊號。
   首發突破：站上三均線 N 日內（昨日以前連續站上不超過 N-1 天，N = BREAKOUT_LATE_DAYS = 2）；現價同時站上盤中即時 MA5/10/20；漲幅 > 2%；現價 > 開盤價；現價 > 即時 VWAP；預估全日量 ≥ 1,000 張；
       同期量比 ≥ 1.5（等價於預估全日量 ≥ 5 日均量 × 倍數）；預估全日成交額 ≥ 25 億。
   「這一波」已通知過（在追蹤名單、或今天已通知待收盤確認）的，站上三均線第 2 天以後不會重複通知。
@@ -32,7 +32,7 @@
 【13:00 出場彙整】13:00 之後的第一輪掃描，把「今天盤中通知過的股票」逐檔用現價對照通知裡的出場價：跌破 MA10 → 全出；跌破 MA5 或昨收 → 賣一半；彙整成「一則」Telegram。
   只檢查一次（記在 stock_states.json，續跑不會重發）；每個交易日 13:00 一定會發這一則：有股票要動作就列出全出 / 賣一半；沒有（包含今天沒有任何通知）就發「今日無股票需要動作」。只看今天通知的，不含前幾天的追蹤名單。
 【13:35 收盤結算】用富邦最終快照（closePrice 且非試撮）；待確認的首發突破 → 收盤確認成功進追蹤名單，未站穩不進（記錄在 closed）；追蹤名單依上面的規則移出；
-  寫 signal_history.json、pool_report.csv。結算完接著「收盤後選池」；選池成功才發【盤後運算】（取代舊的 13:35 盤後總結，避免同一天通知兩次）；選池失敗才補發盤後總結＋警告。
+  寫 signal_history.json、pool_report.csv（只存檔，當 Actions 附件保存，不再傳 Telegram）。結算完接著「收盤後選池」；選池成功才發【盤後運算】（取代舊的 13:35 盤後總結，避免同一天通知兩次）；選池失敗才補發盤後總結＋警告。
 【檔案】initial_pools.json（收盤後選池產出，隔天盤中唯讀）、institutional.json（baseline 傍晚產出，radar 盤前讀）、signal_history.json（待確認＋追蹤名單）、
         stock_states.json（當日已通知名單＋趨勢狀態＋13:00 出場彙整是否已做＋執行鎖）、pool_report.csv
 【Telegram 發送（v70.7）】① 回應逾時（ReadTimeout）不再重送：請求其實已經送到 Telegram，只是回應沒回來，重送會變成重複通知；
@@ -81,7 +81,7 @@ MIN_VOL5_LOTS = 1000                # 盤後候選池初篩：5 日均量（張�
 
 # ---- 防雜訊 ----
 EVAL_START_MINUTE = 1              # 開盤後第 1 分鐘（09:01）才開始判斷
-LATE_START_WARMUP_POLLS = 2        # 延遲啟動（09:05 之後才啟動）時，先暖機的輪數
+LATE_START_WARMUP_POLLS = 2        # 延遲啟動（開盤後 EVAL_START_MINUTE 分鐘之後才啟動）時，先暖機的輪數
 # ---- 二次確認（Double-Confirmation）----
 CONFIRM_MIN_GAP_SECONDS = 10        # 兩次符合至少相隔幾秒（避免同一份快照被重複計成兩次）
 CONFIRM_MAX_GAP_SECONDS = 45        # 超過這麼久才再次符合，就不算「下一次掃描」，重新當成首次
@@ -2618,7 +2618,24 @@ def _slash_date(day) -> str:
     return str(day).replace("-", "/") if day else "—"
 
 
-def _close_track_lines(rows: list, hint: str = "pool_report.csv", max_items: int = LIST_MAX) -> list:
+def exits_today(pools: dict, day_str: str) -> list:
+    """今天寫進 closed 的移出紀錄（追蹤名單依規則移出，以及今天通知但收盤沒站穩三均線的）；追蹤名單移出排前面。"""
+    rs = [r for r in (pools.get("closed") or []) if r.get("date") == day_str]
+    return sorted(rs, key=lambda r: (0 if r.get("pool") == "追蹤名單" else 1, str(r.get("code"))))
+
+
+def _today_exit_lines(closed_today: list) -> list:
+    """「今日移出 N 檔：」＋ 每檔一行「 • 代號 名稱｜原因」；沒有就寫「今日移出 0 檔」（讓你分得出『沒有移出』和『程式沒算』）。"""
+    if not closed_today:
+        return ["今日移出 0 檔"]
+    out = [f"今日移出 {len(closed_today)} 檔："]
+    for r in closed_today:
+        why = str(r.get("reason", "")).replace("收盤跌破MA10", "收盤跌破 MA10")
+        out.append(f" • {r.get('code')} {r.get('name', r.get('code'))}｜{why}")
+    return out
+
+
+def _close_track_lines(rows: list, hint: str = "Actions 附件 radar-report 的 pool_report.csv", max_items: int = LIST_MAX) -> list:
     out = [f"🟢 <b>追蹤名單：{len(rows)} 檔</b>"]
     for r in sorted(rows, key=lambda r: r["gap_ma10"])[:max_items if max_items is not None else None]:
         out.append(f" • {r['code']} {r['name']}｜{_slash_date(r['entry_date'])}納入｜已追蹤 {r.get('age', 0)} 日")
@@ -2628,10 +2645,12 @@ def _close_track_lines(rows: list, hint: str = "pool_report.csv", max_items: int
     return out
 
 
-def build_close_report(day_str: str, regime, rows: list, unsettled: list) -> str:
+def build_close_report(day_str: str, regime, rows: list, unsettled: list, closed_today=None) -> str:
     """盤後總結（一則）：市場趨勢 → 追蹤名單（最後一行是移出條件）。只列「現在名單中有誰」，不列今天移出了誰。區塊之間空一行（太長時 send_telegram 依空行拆則）。"""
     sections = [[f"📊 <b>【盤後總結】｜{day_str}</b>"] + regime_lines(regime, compact=True)]
     sections.append(_close_track_lines(rows))
+    if closed_today is not None:
+        sections.append(_today_exit_lines(closed_today))
     if unsettled:
         sections.append([f"⚠️ 以下標的 {SETTLE_DEADLINE[0]}:{SETTLE_DEADLINE[1]:02d} 仍未取得收盤價（暫緩收盤或資料延遲），今日不結算：", "、".join(unsettled)])
     return "\n\n".join("\n".join(sec) for sec in sections)
@@ -2674,6 +2693,7 @@ def build_night_message(init: dict, bases: dict, pools: dict, asof_str: str, ind
     if warns:
         sections.append(["⚠️ <b>注意</b>"] + [f" • {w}" for w in warns])
     sections.append(_close_track_lines(_night_track_rows(init.get("tracking_list") or {}, bases, init, pools), hint="initial_pools.json", max_items=None))
+    sections.append(_today_exit_lines(exits_today(pools, asof_str)))
     return "\n\n".join("\n".join(sec) for sec in sections)
 
 # ---------- 盤前 ----------
@@ -3061,13 +3081,12 @@ async def run_close(bases: dict, feed, loop, today: date_cls, pools: dict, regim
     save_pools(pools)
     ev = close_events(res, regime)
     print(f"[收盤結算] 追蹤名單 {len(res['rows'])} 檔｜今日 {ev}｜未取得收盤價 {res['unsettled']}", flush=True)
-    report = build_close_report(today_str, regime, res["rows"], res["unsettled"])
+    today_closed = exits_today(pools, today_str)
+    report = build_close_report(today_str, regime, res["rows"], res["unsettled"], today_closed)
     if not defer_summary:                                    # 盤後只發這一則總結（不再發「移出」「收盤未確認」事件訊息）
         await loop.run_in_executor(None, send_telegram, report)
-    today_closed = [r for r in pools["closed"] if r["date"] == today_str]
     csv_path = export_pool_csv(today_str, build_pool_rows(res["rows"], today_closed, res["unsettled"]))
-    await loop.run_in_executor(None, send_telegram_document, csv_path,
-                               f"🧾 追蹤名單明細（資料基準日 {today_str}）：追蹤名單 {len(res['rows'])}｜今日移出 {len(today_closed)}")
+    # pool_report.csv 只存檔（daily.yml 會當 Actions 附件 radar-report 保存），不再傳到 Telegram：追蹤名單已寫在【盤後運算】文字裡
     save_states()
     return {"ok": True, "why": "", "snap": snap, "report": report, "res": res}
 
@@ -3223,7 +3242,7 @@ async def main_async() -> None:
     if any(c.get("stale") for c in ctx_idx.values()):
         notes.append("⚠️ 指數日 K 最後一天不是基準日（富邦日 K 盤後 16:30 才更新），月線穿越價可能不是最新")
     if late and not after_cutoff(current):
-        notes.append(f"⏰ <b>雷達延遲啟動</b>：實際啟動 {current.strftime('%H:%M:%S')}，已過 09:05；先暖機 {LATE_START_WARMUP_POLLS} 輪再開放訊號，啟動前的訊號可能已錯過，請自行對照看盤軟體")
+        notes.append(f"⏰ <b>雷達延遲啟動</b>：實際啟動 {current.strftime('%H:%M:%S')}，已過 09:{EVAL_START_MINUTE:02d}；先暖機 {LATE_START_WARMUP_POLLS} 輪再開放訊號，啟動前的訊號可能已錯過，請自行對照看盤軟體")
     if after_cutoff(current):
         notes.append(f"⏰ 啟動時間 {current.strftime('%H:%M:%S')} 已過 13:25：今天不再發新的個股訊號，只做 13:35 收盤結算")
     startup = build_startup_message(init, init_note, regime, pools, pool_note, check_note, notes)
