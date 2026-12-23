@@ -5,6 +5,7 @@
 v6.0（跟著 radar v72）：
   ① 拿掉 A2（二次加碼）與 B（跌深低接）：不重播、不選池、不進報表；signal_history.json 只有 pending / tracking / closed（rule q3）。
   ② 月線下不掃描：重播時若「該市場指數當天收盤 < 月線（含當天的 20 日均線）」就不算訊號（上市看加權、上櫃看櫃買；櫃買沒資料時用加權）。
+     （radar 的 SCAN_IN_BEAR = True 時不做這個過濾：大盤在月線下也照常重播，下面說明只在 SCAN_IN_BEAR = False 時適用。）
      這是用指數「日收盤」近似盤中的即時月線，盤中進出月線的那一天會有誤差；沒有指數資料的日子不過濾。被略過的訊號列在報表裡（類型「月線下略過」），不會進追蹤名單。
   ③ 追蹤名單只有兩個移出條件（與 radar 13:35 結算一致）：收盤跌破 MA10、收盤跌破突破日低點；沒有固定追蹤期限，也沒有 MA5 拉回的規則。
 
@@ -251,7 +252,10 @@ def main() -> int:
         rd.send_telegram(f"❌ <b>【補歷史】</b> {msg}")
         return 1
     asof_str = asof.isoformat()
-    regime, regime_note = regime_by_day(feed, asof, merged_today, cal)
+    if rd.SCAN_IN_BEAR:                                      # radar 的 SCAN_IN_BEAR = True：大盤在月線下也照常通知 → 重播不做月線過濾（不用抓指數）
+        regime, regime_note = {}, "月線過濾關閉（radar SCAN_IN_BEAR = True：大盤在月線下也照常掃描、通知）"
+    else:
+        regime, regime_note = regime_by_day(feed, asof, merged_today, cal)
     print(f"[補歷史] 月線過濾：{regime_note}", flush=True)
     print(f"[補歷史] 交易日曆 {len(cal)} 天；首發突破從 {cal[21].isoformat()} 起全區間重播（無追蹤期限）到 {asof_str}", flush=True)
     # ---- 重播 ----
@@ -259,7 +263,8 @@ def main() -> int:
     win = cal[-REPORT_WINDOW:]
     fmt_days = lambda m: "｜".join(f"{d.strftime('%m/%d')} {m.get(d, 0)}" for d in win)
     print("[首發突破 近似] 每天出現檔數：" + fmt_days(per_day), flush=True)
-    print("[月線下略過] 每天略過檔數：" + fmt_days(bear_day), flush=True)
+    if not rd.SCAN_IN_BEAR:
+        print("[月線下略過] 每天略過檔數：" + fmt_days(bear_day), flush=True)
     # ---- 寫進追蹤清單 ----
     pools["days"] = sorted(set(pools.get("days") or []) | {d.isoformat() for d in cal[-40:]})
     pools["asof"] = asof_str
@@ -305,8 +310,8 @@ def main() -> int:
              + ("｜今天 K 棒由最終快照合成" if merged_today else ""),
              f"🟢 首發突破收盤確認（日K推估）：期間共 {len(all_recs)} 次 → 仍在追蹤 {len(latest)} 檔，新增進追蹤名單 {added} 檔",
              "　每天新出現：" + fmt_days(per_day),
-             f"🌡️ 月線下略過：期間共 {len(skipped)} 次（v72 不掃描、不通知）；{regime_note}",
-             "　每天略過：" + fmt_days(bear_day),
+             (f"🌡️ {regime_note}" if rd.SCAN_IN_BEAR else f"🌡️ 月線下略過：期間共 {len(skipped)} 次（v72 不掃描、不通知）；{regime_note}"),
+             *([] if rd.SCAN_IN_BEAR else ["　每天略過：" + fmt_days(bear_day)]),
              "以上都是日 K 推估，不是實際盤中通知；成交量用實際全日量，比實盤寬鬆。明細見 backfill_report.csv。"]
     rd.send_telegram("\n".join(lines))
     print("\n".join(l.replace("<b>", "").replace("</b>", "") for l in lines), flush=True)
