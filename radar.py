@@ -6,6 +6,8 @@
   補歷史（只跑一次）history_backfill.yml → backfill_history.py：用日 K 重播最近 10 日，補好 signal_history.json，最後順便做一次收盤後選池
   radar.py 一律用 Asia/Taipei 判斷時間：09:00 前啟動就等到開盤；09:01（= 09:00 + EVAL_START_MINUTE）後才啟動視為「延遲啟動」，先暖機 2 輪再開放訊號；
   13:25 後才啟動只做收盤結算＋選池（約 46 分鐘，因為沒有預抓）。同一交易日 stock_states.json 已標 COMPLETED 時，重複觸發直接忽略。
+  休市日（國定假日、春節等平日休市）：啟動時先查證交所「市場開休市日期」（查不到用內建備援表），今天休市就整個不啟動——不登入富邦、不發啟動訊息、不預抓、不掃描，只發一則「今日休市」（HOLIDAY_NOTIFY）；
+  颱風假這類臨時休市事先查不到，開盤後靠快照日期判斷：快照日期不是今天的資料一律不評估（process_poll），09:03 起偵測到就發休市通知並結束。
 【收盤後選池（13:35 之後，radar 自己做）】
   資料來源：① 背景預抓（radar 一啟動就在背景慢慢抓，富邦限速約每秒 1 次）的「截至昨天」全市場日 K、產業別、候選股 1 分 K；
             ② 13:35 最終快照合成的「今天」日 K 棒（開高低收量額）；③ 即時指數（今天收盤）。
@@ -96,6 +98,22 @@ OPEN_TO_CLOSE_MINUTES = 271         # 09:00 ~ 13:30（含 13:30 收盤集合競�
 SIGNAL_CUTOFF = (13, 24, 45)        # 13:24:45 後停止所有即時通知
 SETTLE_DEADLINE = (13, 55)          # 收盤結算最晚等到 13:55 取得收盤價
 SETTLE_RETRY_SEC = 30
+# ---- 休市日（國定假日、春節等平日休市）判斷：啟動時先查證交所行事曆，休市日整個雷達不啟動 ----
+HOLIDAY_CHECK_ENABLED = True        # True = 啟動時先查證交所「市場開休市日期」；今天休市 → 不登入、不預抓、不掃描，只發一則說明就結束。False = 不查（舊行為）
+                                    #   要在休市日強制照常執行（例如證交所行事曆有誤）：設環境變數 FORCE_TRADING_DAY=1，或把這個改成 False
+HOLIDAY_NOTIFY = True               # 休市日是否發一則 Telegram「今日休市」（同一天只發一次）；False = 只寫 log
+TWSE_HOLIDAY_URL = "https://www.twse.com.tw/holidaySchedule/holidaySchedule"    # ?response=json&queryYear=西元年
+HOLIDAY_FETCH_TRIES = 3
+# 證交所公告 116 年（2027）「週一至週五休市」的日期：只有證交所連不上時才當備援（連得到時不用它）。每年 12 月證交所公告隔年度後，請補上新的一年。
+BUILTIN_WEEKDAY_HOLIDAYS = {
+    2027: {
+        "2027-01-01": "中華民國開國紀念日", "2027-02-02": "市場無交易，僅辦理結算交割作業。", "2027-02-03": "市場無交易，僅辦理結算交割作業。",
+        "2027-02-04": "農曆除夕及春節", "2027-02-05": "農曆除夕及春節", "2027-02-08": "農曆除夕及春節", "2027-02-09": "農曆除夕及春節", "2027-02-10": "農曆除夕及春節",
+        "2027-03-01": "和平紀念日", "2027-04-05": "兒童節及民族掃墓節", "2027-04-06": "兒童節及民族掃墓節", "2027-04-30": "勞動節", "2027-06-09": "端午節",
+        "2027-09-15": "中秋節", "2027-09-28": "孔子誕辰紀念日/ 教師節", "2027-10-11": "國慶日", "2027-10-25": "臺灣光復暨金門古寧頭大捷紀念日",
+        "2027-12-24": "行憲紀念日", "2027-12-31": "117年中華民國開國紀念日",
+    },
+}
 
 # ---- 官方產業鏈（族群標籤）----
 IC_CHAIN_URL = "https://ic.tpex.org.tw/company_chain.php"
@@ -247,6 +265,69 @@ def _close_confirm_today(dt: datetime) -> datetime:
 
 def _is_weekday(dt: datetime) -> bool:
     return dt.weekday() < 5
+
+
+def parse_twse_holidays(js, year: int):
+    """證交所「市場開休市日期」JSON → {'YYYY-MM-DD': 名稱}（只收「不交易」的日子）。
+    格式不符 / 不是要查的年度 / 沒有資料 → 回傳 None（= 不知道，不能當成「沒有休市日」）。
+    表裡也會列「國曆新年開始交易日」「農曆春節前最後交易日」這類照常交易的日子（名稱含「開始交易」「最後交易」），這些不算休市；
+    「市場無交易，僅辦理結算交割作業」的日子算休市。"""
+    if not isinstance(js, dict) or str(js.get("stat", "")).upper() != "OK":
+        return None
+    try:
+        if int(js.get("queryYear")) != year:
+            return None
+    except (TypeError, ValueError):
+        return None
+    rows = js.get("data")
+    if not isinstance(rows, list) or not rows:
+        return None
+    out = {}
+    for row in rows:
+        try:
+            day, name = str(row[0]).strip()[:10], str(row[1]).strip()
+        except (IndexError, TypeError):
+            continue
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or not day.startswith(f"{year}-"):
+            continue
+        if any(k in name for k in ("開始交易", "最後交易")):
+            continue
+        out[day] = name
+    return out or None                                      # 一年不可能完全沒有休市日：解析不出任何一個 = 格式有問題 = 不知道
+
+
+def fetch_twse_holidays(year: int):
+    """向證交所查某年度的休市日 → {日期: 名稱}；連不上 / 格式不符回傳 None（最多重試 HOLIDAY_FETCH_TRIES 次）。"""
+    for attempt in range(1, HOLIDAY_FETCH_TRIES + 1):
+        try:
+            r = requests.get(TWSE_HOLIDAY_URL, params={"response": "json", "queryYear": year}, headers=OFFICIAL_HEADERS, timeout=15)
+            table = parse_twse_holidays(r.json(), year)
+            if table is not None:
+                return table
+            print(f"[休市日] 證交所回應格式不符或沒有 {year} 年資料（第 {attempt} 次）", flush=True)
+        except Exception as exc:
+            print(f"[休市日] 查證交所行事曆失敗（第 {attempt} 次）：{type(exc).__name__}", flush=True)
+        if attempt < HOLIDAY_FETCH_TRIES:
+            time.sleep(2 * attempt)
+    return None
+
+
+def market_holiday(today: date_cls):
+    """今天是不是證交所公告的休市日（平日遇到國定假日、春節等）。回傳 (是否休市, 休市名稱或說明)。
+    ① 查證交所行事曆 → ② 查不到就用內建的當年度備援表 → ③ 都沒有就當作交易日（照常啟動；開盤後仍會用快照日期判斷，最壞情況只是退回舊行為）。
+    週六、週日由呼叫端先擋掉，這裡不處理。"""
+    table, src = fetch_twse_holidays(today.year), "證交所行事曆"
+    if table is None:
+        table, src = BUILTIN_WEEKDAY_HOLIDAYS.get(today.year), "內建備援表"
+    if table is None:
+        print(f"[休市日] 查不到 {today.year} 年休市日行事曆（證交所連不上、也沒有內建備援），當作交易日照常啟動", flush=True)
+        return False, "查不到行事曆"
+    day = today.isoformat()
+    if day in table:
+        print(f"[休市日] {day} 休市：{table[day]}（{src}）", flush=True)
+        return True, table[day].rstrip("。")
+    print(f"[休市日] {day} 是交易日（{src}）", flush=True)
+    return False, "交易日"
 
 
 def _f(value):
@@ -2896,9 +2977,11 @@ def debug_line(base: dict, table, row: dict, x: float, mode: str, pools: dict) -
 def process_poll(snap: dict, ctx: dict, regime, now: datetime, funnel: dict):
     """逐檔判斷，回傳「通過二次確認」的新首發突破訊號清單。只掃描候選池（initial_pools.json 的 candidates）。
     SCAN_IN_BEAR = True（預設）：大盤多空不影響掃描，BEAR 時一樣評估、一樣通知。
-    SCAN_IN_BEAR = False：該股所屬市場的指數在即時月線下（BEAR）→ 這檔不掃描、不通知（funnel["bear"] 記錄略過的人次）。"""
+    SCAN_IN_BEAR = False：該股所屬市場的指數在即時月線下（BEAR）→ 這檔不掃描、不通知（funnel["bear"] 記錄略過的人次）。
+    快照的日期（snap["meta"][市場]["date"]）不是今天 → 這檔不評估（funnel["stale"] 記錄略過的人次）；快照沒有日期欄位時無法判斷，照舊評估。"""
     bases, matrix, cand_set, pools = ctx["bases"], ctx["matrix"], ctx["cand"], ctx["pools"]
     xs = {mkt: snapshot_minutes(meta, now) for mkt, meta in snap["meta"].items()}
+    today_key = now.strftime("%Y%m%d")
     found = []
     for code in sorted(cand_set):
         row, base, table = snap["rows"].get(code), bases.get(code), matrix.get(code)
@@ -2907,6 +2990,10 @@ def process_poll(snap: dict, ctx: dict, regime, now: datetime, funnel: dict):
         if base["market"] in UNRELIABLE_MARKETS:
             continue
         mkt = row["_mkt"]
+        snap_day = str((snap["meta"].get(mkt) or {}).get("date", "")).replace("-", "")
+        if snap_day and snap_day != today_key:               # 快照是上一個交易日的資料（休市日、颱風假，或開盤瞬間還沒有今天的成交）→ 不評估，否則會拿昨天的全日量去算
+            funnel["stale"] = funnel.get("stale", 0) + 1
+            continue
         mode = regime.mode(mkt) if regime is not None else "NORMAL"
         x = xs.get(mkt, minutes_since_open(now))
         if code in DEBUG_STOCK_CODES:
@@ -3180,6 +3267,17 @@ async def main_async() -> None:
     if STATE["run"].get("status") == "COMPLETED":
         print(f"[執行鎖] {today_str} 已完成（run_id={STATE['run'].get('run_id')}），重複觸發直接忽略", flush=True)
         return
+    if HOLIDAY_CHECK_ENABLED and os.environ.get("FORCE_TRADING_DAY") != "1":
+        if STATE["run"].get("status") == "HOLIDAY":
+            print(f"[休市日] {today_str} 已判定休市並通知過，重複觸發直接忽略", flush=True)
+            return
+        is_holiday, holiday_name = await loop.run_in_executor(None, market_holiday, today)
+        if is_holiday:
+            print(f"[休市日] {today_str} 休市（{holiday_name}）：雷達不啟動——不登入富邦、不預抓、不掃描", flush=True)
+            if HOLIDAY_NOTIFY:
+                await loop.run_in_executor(None, send_telegram, f"ℹ️ <b>【飆股雷達】</b> 今日休市（{holiday_name}），雷達不啟動。")
+            set_run_status("HOLIDAY")
+            return
     set_run_status("RUNNING")
     after_close = current >= _close_confirm_today(current)
     feed = FubonFeed()
@@ -3375,7 +3473,7 @@ async def main_async() -> None:
             if polls % 4 == 1:
                 print(f"    樣本 {sample_line(snap)}｜趨勢 {[(w.name, w.state) for w in regime.w.values()]}", flush=True)
             if polls % 20 == 0:
-                print(f"[漏斗/最近 20 輪累計人次] {'' if SCAN_IN_BEAR else '月線下略過 ' + str(funnel.get('bear', 0)) + '｜'}漲幅>{BREAKOUT_CHG_MIN:g}% {funnel['chg']} → 紅K {funnel['red']} → 同時站上三均線 {funnel['cross']} → VWAP {funnel['vwap']} "
+                print(f"[漏斗/最近 20 輪累計人次] {'' if SCAN_IN_BEAR else '月線下略過 ' + str(funnel.get('bear', 0)) + '｜'}{'非今日快照略過 ' + str(funnel['stale']) + '｜' if funnel.get('stale') else ''}漲幅>{BREAKOUT_CHG_MIN:g}% {funnel['chg']} → 紅K {funnel['red']} → 同時站上三均線 {funnel['cross']} → VWAP {funnel['vwap']} "
                       f"→ 同期量比 {funnel['vol']} → 成交額 {funnel['turn']} → 待確認 {funnel['pend']} → 首發突破通過 {funnel['conf']}", flush=True)
                 funnel = {k: 0 for k in funnel}
             await asyncio.sleep(max(1.0, POLL_INTERVAL - elapsed))
